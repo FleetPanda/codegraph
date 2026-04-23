@@ -1,239 +1,338 @@
-"""Tree-sitter based parser for multiple languages."""
+"""AST/Regex-based parser for code analysis.
+
+NOTE: This is a simplified MVP parser. For production, integrate Tree-sitter directly
+for robust, incremental parsing across all languages.
+"""
 
 from pathlib import Path
 from typing import Optional, Any
-import tree_sitter
-import tree_sitter_languages as tsl
+import re
+import ast as python_ast
 
 
 class TreeSitterParser:
-    """Wrapper around Tree-sitter for code parsing."""
+    """Code parser using language-specific AST and regex patterns.
 
-    LANGUAGE_QUERY_MAP = {
-        "javascript": "javascript",
-        "typescript": "typescript",
-        "python": "python",
-        "ruby": "ruby",
-        "go": "go",
+    Production version should use Tree-sitter with language grammars.
+    This MVP uses Python's ast module + regex for rapid prototyping.
+    """
+
+    LANGUAGE_EXTENSIONS = {
+        "javascript": ["js", "jsx"],
+        "typescript": ["ts", "tsx"],
+        "python": ["py"],
+        "ruby": ["rb"],
+        "go": ["go"],
     }
 
     def __init__(self, language: str):
         """Initialize parser for a specific language."""
-        if language not in self.LANGUAGE_QUERY_MAP:
+        if language not in self.LANGUAGE_EXTENSIONS:
             raise ValueError(f"Unsupported language: {language}")
 
         self.language_name = language
-        self.ts_language = tsl.get_language(self.LANGUAGE_QUERY_MAP[language])
-        self.parser = tree_sitter.Parser()
-        self.parser.set_language(self.ts_language)
         self._query_cache = {}
+        self.content = ""
+        self.lines = []
 
-    def parse_file(self, file_path: str) -> tree_sitter.Tree:
-        """Parse a file and return its syntax tree."""
-        with open(file_path, "rb") as f:
-            content = f.read()
-        return self.parser.parse(content)
+    def parse_file(self, file_path: str) -> dict:
+        """Parse a file and return a tree-like structure."""
+        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            self.content = f.read()
+            self.lines = self.content.split("\n")
+        return {"type": "file", "path": file_path}
 
-    def parse_string(self, content: str) -> tree_sitter.Tree:
-        """Parse a string and return its syntax tree."""
-        if isinstance(content, str):
-            content = content.encode("utf-8")
-        return self.parser.parse(content)
+    def parse_string(self, content: str) -> dict:
+        """Parse a string and return a tree-like structure."""
+        self.content = content
+        self.lines = content.split("\n")
+        return {"type": "file", "content": ""}
 
-    def query(self, tree: tree_sitter.Tree, query_string: str) -> list[Any]:
-        """Execute a Tree-sitter query on a tree."""
-        query = self.ts_language.query(query_string)
-        captures = query.captures(tree.root_node)
-        return captures
+    def extract_functions(self, tree: dict) -> list[dict]:
+        """Extract function definitions from the content."""
+        if self.language_name in ("javascript", "typescript"):
+            return self._extract_js_functions()
+        elif self.language_name == "python":
+            return self._extract_python_functions()
+        elif self.language_name == "ruby":
+            return self._extract_ruby_functions()
+        return []
 
-    def extract_functions(self, tree: tree_sitter.Tree) -> list[dict]:
-        """Extract function definitions from the tree."""
-        query_string = self._get_query("extract_functions")
-        captures = self.query(tree, query_string)
+    def extract_calls(self, tree: dict) -> list[dict]:
+        """Extract function calls from the content."""
+        if self.language_name in ("javascript", "typescript"):
+            return self._extract_js_calls()
+        elif self.language_name == "python":
+            return self._extract_python_calls()
+        elif self.language_name == "ruby":
+            return self._extract_ruby_calls()
+        return []
+
+    def extract_imports(self, tree: dict) -> list[dict]:
+        """Extract import statements from the content."""
+        if self.language_name in ("javascript", "typescript"):
+            return self._extract_js_imports()
+        elif self.language_name == "python":
+            return self._extract_python_imports()
+        elif self.language_name == "ruby":
+            return self._extract_ruby_imports()
+        return []
+
+    def extract_classes(self, tree: dict) -> list[dict]:
+        """Extract class definitions from the content."""
+        if self.language_name in ("javascript", "typescript"):
+            return self._extract_js_classes()
+        elif self.language_name == "python":
+            return self._extract_python_classes()
+        elif self.language_name == "ruby":
+            return self._extract_ruby_classes()
+        return []
+
+    # JavaScript/TypeScript extraction methods
+    def _extract_js_functions(self) -> list[dict]:
+        """Extract JavaScript/TypeScript functions using regex."""
+        patterns = [
+            r"(?:async\s+)?function\s+(\w+)\s*\(",
+            r"(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>",
+        ]
 
         functions = []
-        for node, capture_name in captures:
-            if capture_name == "function":
-                func_info = {
-                    "name": self._get_node_text(node, "name"),
-                    "start_line": node.start_point[0],
-                    "end_line": node.end_point[0],
-                    "start_col": node.start_point[1],
-                    "end_col": node.end_point[1],
-                    "node": node,
-                }
-                functions.append(func_info)
-
+        for line_num, line in enumerate(self.lines):
+            for pattern in patterns:
+                matches = re.finditer(pattern, line)
+                for match in matches:
+                    functions.append({
+                        "name": match.group(1),
+                        "start_line": line_num,
+                        "end_line": line_num,
+                        "start_col": match.start(),
+                        "end_col": match.end(),
+                    })
         return functions
 
-    def extract_calls(self, tree: tree_sitter.Tree) -> list[dict]:
-        """Extract function calls from the tree."""
-        query_string = self._get_query("extract_calls")
-        captures = self.query(tree, query_string)
-
+    def _extract_js_calls(self) -> list[dict]:
+        """Extract JavaScript function calls using regex."""
+        pattern = r"(\w+)\s*\("
         calls = []
-        for node, capture_name in captures:
-            if capture_name == "call":
-                call_info = {
-                    "name": self._get_node_text(node),
-                    "start_line": node.start_point[0],
-                    "end_line": node.end_point[0],
-                    "start_col": node.start_point[1],
-                    "end_col": node.end_point[1],
-                    "node": node,
-                }
-                calls.append(call_info)
 
+        for line_num, line in enumerate(self.lines):
+            if line.strip().startswith("//"):
+                continue
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                name = match.group(1)
+                if name not in ("if", "for", "while", "switch", "catch", "function"):
+                    calls.append({
+                        "name": name,
+                        "start_line": line_num,
+                        "end_line": line_num,
+                        "start_col": match.start(),
+                        "end_col": match.end(),
+                    })
         return calls
 
-    def extract_imports(self, tree: tree_sitter.Tree) -> list[dict]:
-        """Extract import statements from the tree."""
-        query_string = self._get_query("extract_imports")
-        captures = self.query(tree, query_string)
+    def _extract_js_imports(self) -> list[dict]:
+        """Extract JavaScript imports using regex."""
+        patterns = [
+            r"import\s+.*\s+from\s+['\"]([^'\"]+)['\"]",
+            r"require\s*\(['\"]([^'\"]+)['\"]\)",
+        ]
 
         imports = []
-        for node, capture_name in captures:
-            if capture_name == "import":
-                import_info = {
-                    "module": self._get_node_text(node),
-                    "start_line": node.start_point[0],
-                    "end_line": node.end_point[0],
-                    "node": node,
-                }
-                imports.append(import_info)
-
+        for line_num, line in enumerate(self.lines):
+            for pattern in patterns:
+                matches = re.finditer(pattern, line)
+                for match in matches:
+                    imports.append({
+                        "module": match.group(1),
+                        "start_line": line_num,
+                        "end_line": line_num,
+                    })
         return imports
 
-    def extract_classes(self, tree: tree_sitter.Tree) -> list[dict]:
-        """Extract class definitions from the tree."""
-        query_string = self._get_query("extract_classes")
-        captures = self.query(tree, query_string)
-
+    def _extract_js_classes(self) -> list[dict]:
+        """Extract JavaScript classes using regex."""
+        pattern = r"class\s+(\w+)(?:\s+extends\s+\w+)?\s*\{"
         classes = []
-        for node, capture_name in captures:
-            if capture_name == "class":
-                class_info = {
-                    "name": self._get_node_text(node, "name"),
-                    "start_line": node.start_point[0],
-                    "end_line": node.end_point[0],
-                    "node": node,
-                }
-                classes.append(class_info)
 
+        for line_num, line in enumerate(self.lines):
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                classes.append({
+                    "name": match.group(1),
+                    "start_line": line_num,
+                    "end_line": line_num,
+                })
         return classes
 
-    def _get_query(self, query_type: str) -> str:
-        """Get a Tree-sitter query by type."""
-        if query_type in self._query_cache:
-            return self._query_cache[query_type]
+    # Python extraction methods
+    def _extract_python_functions(self) -> list[dict]:
+        """Extract Python functions using ast module."""
+        functions = []
+        try:
+            tree = python_ast.parse(self.content)
+            for node in python_ast.walk(tree):
+                if isinstance(node, python_ast.FunctionDef):
+                    functions.append({
+                        "name": node.name,
+                        "start_line": node.lineno - 1,
+                        "end_line": node.end_lineno - 1 if node.end_lineno else node.lineno - 1,
+                        "start_col": node.col_offset,
+                        "end_col": node.end_col_offset or node.col_offset,
+                    })
+        except SyntaxError:
+            functions = self._extract_python_functions_regex()
+        return functions
 
-        query_map = {
-            "extract_functions": self._get_functions_query(),
-            "extract_calls": self._get_calls_query(),
-            "extract_imports": self._get_imports_query(),
-            "extract_classes": self._get_classes_query(),
-        }
+    def _extract_python_functions_regex(self) -> list[dict]:
+        """Fallback regex-based Python function extraction."""
+        pattern = r"def\s+(\w+)\s*\("
+        functions = []
+        for line_num, line in enumerate(self.lines):
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                functions.append({
+                    "name": match.group(1),
+                    "start_line": line_num,
+                    "end_line": line_num,
+                    "start_col": match.start(),
+                    "end_col": match.end(),
+                })
+        return functions
 
-        if query_type not in query_map:
-            raise ValueError(f"Unknown query type: {query_type}")
+    def _extract_python_calls(self) -> list[dict]:
+        """Extract Python function calls using regex."""
+        pattern = r"(\w+)\s*\("
+        calls = []
+        for line_num, line in enumerate(self.lines):
+            if line.strip().startswith("#"):
+                continue
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                name = match.group(1)
+                if name not in ("if", "for", "while", "with", "except", "def"):
+                    calls.append({
+                        "name": name,
+                        "start_line": line_num,
+                        "end_line": line_num,
+                        "start_col": match.start(),
+                        "end_col": match.end(),
+                    })
+        return calls
 
-        query = query_map[query_type]
-        self._query_cache[query_type] = query
-        return query
+    def _extract_python_imports(self) -> list[dict]:
+        """Extract Python imports using regex."""
+        patterns = [
+            r"^import\s+(\w+)",
+            r"^from\s+(\w+)\s+import",
+        ]
 
-    def _get_functions_query(self) -> str:
-        """Return Tree-sitter query for extracting functions."""
-        if self.language_name in ("javascript", "typescript"):
-            return """
-            (function_declaration name: (identifier) @name) @function
-            (arrow_function) @function
-            (function name: (identifier) @name) @function
-            """
-        elif self.language_name == "python":
-            return """
-            (function_definition name: (identifier) @name) @function
-            """
-        elif self.language_name == "ruby":
-            return """
-            (method_definition name: (identifier) @name) @function
-            """
-        elif self.language_name == "go":
-            return """
-            (function_declaration name: (identifier) @name) @function
-            """
-        return ""
+        imports = []
+        for line_num, line in enumerate(self.lines):
+            for pattern in patterns:
+                matches = re.finditer(pattern, line)
+                for match in matches:
+                    imports.append({
+                        "module": match.group(1),
+                        "start_line": line_num,
+                        "end_line": line_num,
+                    })
+        return imports
 
-    def _get_calls_query(self) -> str:
-        """Return Tree-sitter query for extracting function calls."""
-        if self.language_name in ("javascript", "typescript"):
-            return """
-            (call_expression function: (identifier) @call)
-            (call_expression function: (member_expression property: (property_identifier) @call))
-            """
-        elif self.language_name == "python":
-            return """
-            (call function: (identifier) @call)
-            (call function: (attribute) @call)
-            """
-        elif self.language_name == "ruby":
-            return """
-            (method_call method: (identifier) @call)
-            """
-        elif self.language_name == "go":
-            return """
-            (call_expression function: (identifier) @call)
-            """
-        return ""
+    def _extract_python_classes(self) -> list[dict]:
+        """Extract Python classes using ast module."""
+        classes = []
+        try:
+            tree = python_ast.parse(self.content)
+            for node in python_ast.walk(tree):
+                if isinstance(node, python_ast.ClassDef):
+                    classes.append({
+                        "name": node.name,
+                        "start_line": node.lineno - 1,
+                        "end_line": node.end_lineno - 1 if node.end_lineno else node.lineno - 1,
+                    })
+        except SyntaxError:
+            classes = self._extract_python_classes_regex()
+        return classes
 
-    def _get_imports_query(self) -> str:
-        """Return Tree-sitter query for extracting imports."""
-        if self.language_name in ("javascript", "typescript"):
-            return """
-            (import_statement source: (string) @import)
-            (import_statement source: (string (string_fragment) @import))
-            """
-        elif self.language_name == "python":
-            return """
-            (import_statement name: (dotted_name) @import)
-            (import_statement name: (identifier) @import)
-            """
-        elif self.language_name == "ruby":
-            return """
-            (require source: (string) @import)
-            """
-        elif self.language_name == "go":
-            return """
-            (import_spec path: (interpreted_string_literal) @import)
-            """
-        return ""
+    def _extract_python_classes_regex(self) -> list[dict]:
+        """Fallback regex-based Python class extraction."""
+        pattern = r"class\s+(\w+)"
+        classes = []
+        for line_num, line in enumerate(self.lines):
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                classes.append({
+                    "name": match.group(1),
+                    "start_line": line_num,
+                    "end_line": line_num,
+                })
+        return classes
 
-    def _get_classes_query(self) -> str:
-        """Return Tree-sitter query for extracting classes."""
-        if self.language_name in ("javascript", "typescript"):
-            return """
-            (class_declaration name: (identifier) @name) @class
-            """
-        elif self.language_name == "python":
-            return """
-            (class_definition name: (identifier) @name) @class
-            """
-        elif self.language_name == "ruby":
-            return """
-            (class name: (constant) @name) @class
-            """
-        elif self.language_name == "go":
-            return """
-            (type_declaration (type_spec name: (type_identifier) @name)) @class
-            """
-        return ""
+    # Ruby extraction methods (regex-based)
+    def _extract_ruby_functions(self) -> list[dict]:
+        """Extract Ruby methods using regex."""
+        pattern = r"def\s+(\w+)"
+        functions = []
+        for line_num, line in enumerate(self.lines):
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                functions.append({
+                    "name": match.group(1),
+                    "start_line": line_num,
+                    "end_line": line_num,
+                    "start_col": match.start(),
+                    "end_col": match.end(),
+                })
+        return functions
 
-    def _get_node_text(self, node: tree_sitter.Node, child_name: Optional[str] = None) -> str:
-        """Extract text from a node or its child."""
-        if child_name:
-            for child in node.children:
-                if hasattr(child, "type") and child.type == child_name:
-                    return child.text.decode("utf-8") if isinstance(child.text, bytes) else child.text
-            return ""
+    def _extract_ruby_calls(self) -> list[dict]:
+        """Extract Ruby method calls using regex."""
+        pattern = r"(\w+)(?:\s+|\()"
+        calls = []
+        for line_num, line in enumerate(self.lines):
+            if line.strip().startswith("#"):
+                continue
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                calls.append({
+                    "name": match.group(1),
+                    "start_line": line_num,
+                    "end_line": line_num,
+                    "start_col": match.start(),
+                    "end_col": match.end(),
+                })
+        return calls
 
-        text = node.text
-        return text.decode("utf-8") if isinstance(text, bytes) else text
+    def _extract_ruby_imports(self) -> list[dict]:
+        """Extract Ruby requires using regex."""
+        patterns = [
+            r"require\s+['\"]([^'\"]+)['\"]",
+            r"require_relative\s+['\"]([^'\"]+)['\"]",
+        ]
+
+        imports = []
+        for line_num, line in enumerate(self.lines):
+            for pattern in patterns:
+                matches = re.finditer(pattern, line)
+                for match in matches:
+                    imports.append({
+                        "module": match.group(1),
+                        "start_line": line_num,
+                        "end_line": line_num,
+                    })
+        return imports
+
+    def _extract_ruby_classes(self) -> list[dict]:
+        """Extract Ruby classes using regex."""
+        pattern = r"class\s+(\w+)"
+        classes = []
+        for line_num, line in enumerate(self.lines):
+            matches = re.finditer(pattern, line)
+            for match in matches:
+                classes.append({
+                    "name": match.group(1),
+                    "start_line": line_num,
+                    "end_line": line_num,
+                })
+        return classes
