@@ -6,6 +6,7 @@ import json
 
 from codegraph.graph.graph_model import Graph, Node, Edge, NodeType, EdgeType
 from codegraph.parsers.tree_sitter_parser import TreeSitterParser
+from codegraph.analysis.call_graph import CallGraphBuilder as CallGraphAnalyzer
 
 
 class GraphBuilder:
@@ -26,7 +27,7 @@ class GraphBuilder:
         self.file_nodes = {}  # Track files we've processed
         self.function_nodes = {}  # Track functions by (file, name)
 
-    def analyze_directory(self, directory: str, languages: Optional[list[str]] = None) -> Graph:
+    def analyze_directory(self, directory: str, languages: Optional[list[str]] = None, analyze_calls: bool = True) -> Graph:
         """Analyze a directory and build a code graph."""
         directory_path = Path(directory)
 
@@ -46,6 +47,10 @@ class GraphBuilder:
 
         # Build relationships between nodes
         self._build_relationships()
+
+        # Analyze function calls if requested
+        if analyze_calls:
+            self._analyze_calls(directory)
 
         return self.graph
 
@@ -162,6 +167,14 @@ class GraphBuilder:
         # This is a simplified version - full implementation would need more analysis
         # For now, we've built the basic structure
         pass
+
+    def _analyze_calls(self, directory: str) -> None:
+        """Analyze function calls and add CALLS edges."""
+        try:
+            analyzer = CallGraphAnalyzer(self.graph)
+            analyzer.build_from_directory(directory)
+        except Exception as e:
+            print(f"Warning: Call graph analysis failed: {e}")
 
     def _find_source_files(self, directory: Path, languages: list[str]) -> list[Path]:
         """Find all source files in a directory."""

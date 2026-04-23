@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from codegraph.graph.builder import GraphBuilder
+from codegraph.analysis.call_graph import CallGraphBuilder
 
 
 @click.group()
@@ -141,6 +142,82 @@ def inspect(path: str, output: str):
     if output:
         builder.export_json(output)
         click.echo(f"✓ Exported to {output}")
+
+
+@cli.command()
+@click.argument("path", type=click.Path(exists=True))
+@click.argument("function_name", type=str)
+def calls(path: str, function_name: str):
+    """Show all functions called by a given function."""
+    click.echo(f"Functions called by '{function_name}':")
+
+    builder = GraphBuilder()
+    path_obj = Path(path)
+    if path_obj.is_file():
+        graph = builder.analyze_file(path)
+    else:
+        graph = builder.analyze_directory(path)
+
+    # Use call graph analyzer
+    call_analyzer = CallGraphBuilder(graph)
+    called = call_analyzer.get_call_chain(function_name)
+
+    if called:
+        for func in sorted(called):
+            click.echo(f"  → {func}")
+    else:
+        click.echo(f"  (no functions called)")
+
+
+@cli.command()
+@click.argument("path", type=click.Path(exists=True))
+@click.argument("function_name", type=str)
+def callers(path: str, function_name: str):
+    """Show all functions that call a given function."""
+    click.echo(f"Functions that call '{function_name}':")
+
+    builder = GraphBuilder()
+    path_obj = Path(path)
+    if path_obj.is_file():
+        graph = builder.analyze_file(path)
+    else:
+        graph = builder.analyze_directory(path)
+
+    # Use call graph analyzer
+    call_analyzer = CallGraphBuilder(graph)
+    callers_list = call_analyzer.get_callers(function_name)
+
+    if callers_list:
+        for func in sorted(callers_list):
+            click.echo(f"  ← {func}")
+    else:
+        click.echo(f"  (no callers)")
+
+
+@cli.command()
+@click.argument("path", type=click.Path(exists=True))
+@click.argument("start", type=str)
+@click.argument("end", type=str)
+def paths(path: str, start: str, end: str):
+    """Find all call paths from one function to another."""
+    click.echo(f"Call paths from '{start}' to '{end}':")
+
+    builder = GraphBuilder()
+    path_obj = Path(path)
+    if path_obj.is_file():
+        graph = builder.analyze_file(path)
+    else:
+        graph = builder.analyze_directory(path)
+
+    # Use call graph analyzer
+    call_analyzer = CallGraphBuilder(graph)
+    paths_found = call_analyzer.find_call_paths(start, end)
+
+    if paths_found:
+        for i, path_list in enumerate(paths_found, 1):
+            click.echo(f"  Path {i}: {' → '.join(path_list)}")
+    else:
+        click.echo(f"  (no paths found)")
 
 
 def serve_graph(graph, port: int = 8000):
